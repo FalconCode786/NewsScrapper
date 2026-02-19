@@ -1,381 +1,581 @@
-from flask import Flask, jsonify, render_template, request
-import requests
-from bs4 import BeautifulSoup
-import feedparser
-import threading
-import time
-import json
 import re
-from datetime import datetime
-from urllib.parse import urljoin, urlparse
+import time
 import hashlib
 import logging
-from transformers import pipeline
-import warnings
-warnings.filterwarnings("ignore")
+import threading
+from datetime import datetime, timezone
+from typing import Optional
 
-logging.basicConfig(level=logging.INFO)
+import feedparser
+import requests
+from bs4 import BeautifulSoup
+from flask import Flask, jsonify, render_template, request
+
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+)
 logger = logging.getLogger(__name__)
 
 app = Flask(__name__)
 
-# ─── Hugging Face Models ────────────────────────────────────────────────────
-# Zero-shot classification for category detection (no API key needed)
-classifier = None
-summarizer = None
+CACHE_DURATION = 300          # seconds before a full re-scrape (5 min)
+REQUEST_TIMEOUT = 12          # HTTP timeout per feed
+MAX_ARTICLES_PER_FEED = 15    # cap articles per RSS source
+HF_MODEL = "typeform/distilbert-base-uncased-mnli"
+HF_API_URL = f"https://api-inference.huggingface.co/models/{HF_MODEL}"
 
+# ---------------------------------------------------------------------------
+# News sources — all free & public RSS / Atom feeds
+# ---------------------------------------------------------------------------
 
-def load_models():
-    global classifier, summarizer
-    try:
-        logger.info("Loading zero-shot classification model...")
-        classifier = pipeline("zero-shot-classification",
-                              model="facebook/bart-large-mnli")
-        logger.info("Classification model loaded!")
-    except Exception as e:
-        logger.warning(f"Could not load classifier: {e}")
-    try:
-        logger.info("Loading summarization model...")
-        summarizer = pipeline(
-            "summarization", model="sshleifer/distilbart-cnn-12-6")
-        logger.info("Summarization model loaded!")
-    except Exception as e:
-        logger.warning(f"Could not load summarizer: {e}")
-
-
-# Load models in background
-threading.Thread(target=load_models, daemon=True).start()
-
-# ─── News Sources (RSS Feeds - No API keys needed) ──────────────────────────
-RSS_FEEDS = {
-    "BBC News": "http://feeds.bbci.co.uk/news/rss.xml",
-    "BBC World": "http://feeds.bbci.co.uk/news/world/rss.xml",
-    "BBC Technology": "http://feeds.bbci.co.uk/news/technology/rss.xml",
-    "BBC Business": "http://feeds.bbci.co.uk/news/business/rss.xml",
-    "BBC Health": "http://feeds.bbci.co.uk/news/health/rss.xml",
-    "BBC Science": "http://feeds.bbci.co.uk/news/science_and_environment/rss.xml",
-    "Reuters": "https://feeds.reuters.com/reuters/topNews",
-    "Reuters World": "https://feeds.reuters.com/Reuters/worldNews",
-    "Reuters Tech": "https://feeds.reuters.com/reuters/technologyNews",
-    "Reuters Business": "https://feeds.reuters.com/reuters/businessNews",
-    "Al Jazeera": "https://www.aljazeera.com/xml/rss/all.xml",
-    "NPR News": "https://feeds.npr.org/1001/rss.xml",
-    "NPR World": "https://feeds.npr.org/1004/rss.xml",
-    "NPR Tech": "https://feeds.npr.org/1019/rss.xml",
-    "The Guardian World": "https://www.theguardian.com/world/rss",
-    "The Guardian Tech": "https://www.theguardian.com/uk/technology/rss",
-    "The Guardian Business": "https://www.theguardian.com/us/business/rss",
-    "The Guardian Science": "https://www.theguardian.com/science/rss",
-    "The Guardian Environment": "https://www.theguardian.com/environment/rss",
-    "The Guardian Sports": "https://www.theguardian.com/sport/rss",
-    "CNN": "http://rss.cnn.com/rss/edition.rss",
-    "CNN World": "http://rss.cnn.com/rss/edition_world.rss",
-    "CNN Tech": "http://rss.cnn.com/rss/edition_technology.rss",
-    "Fox News": "https://moxie.foxnews.com/google-publisher/latest.xml",
-    "CNBC": "https://www.cnbc.com/id/100003114/device/rss/rss.html",
-    "Tech Crunch": "https://techcrunch.com/feed/",
-    "Wired": "https://www.wired.com/feed/rss",
-    "The Verge": "https://www.theverge.com/rss/index.xml",
-    "Ars Technica": "http://feeds.arstechnica.com/arstechnica/index",
-    "NASA": "https://www.nasa.gov/rss/dyn/breaking_news.rss",
-    "Science Daily": "https://www.sciencedaily.com/rss/all.xml",
-    "ESPN": "https://www.espn.com/espn/rss/news",
-    "Sky Sports": "https://www.skysports.com/rss/12040",
-    "Hacker News": "https://hnrss.org/frontpage",
-    "The Atlantic": "https://www.theatlantic.com/feed/all/",
-    "Time": "https://time.com/feed/",
-    "New Scientist": "https://www.newscientist.com/feed/home/",
-    "Bloomberg Tech": "https://feeds.bloomberg.com/technology/news.rss",
-    "Forbes Tech": "https://www.forbes.com/innovation/feed2/",
-}
-
-CATEGORIES = [
-    "Technology", "Politics", "Business", "Science", "Health",
-    "Sports", "Entertainment", "World", "Environment", "Education"
+NEWS_SOURCES = [
+    # General / World
+    {"name": "BBC Top Stories",      "url": "http://feeds.bbci.co.uk/news/rss.xml",
+        "hint": "world"},
+    {"name": "BBC World",            "url": "http://feeds.bbci.co.uk/news/world/rss.xml",
+        "hint": "world"},
+    {"name": "Reuters World",        "url": "https://feeds.reuters.com/reuters/worldNews",
+        "hint": "world"},
+    {"name": "Al Jazeera",           "url": "https://www.aljazeera.com/xml/rss/all.xml",
+        "hint": "world"},
+    {"name": "NPR News",             "url": "https://feeds.npr.org/1001/rss.xml",
+        "hint": "world"},
+    # Technology
+    {"name": "TechCrunch",           "url": "https://techcrunch.com/feed/",
+        "hint": "technology"},
+    {"name": "The Verge",            "url": "https://www.theverge.com/rss/index.xml",
+        "hint": "technology"},
+    {"name": "BBC Technology",       "url": "http://feeds.bbci.co.uk/news/technology/rss.xml",
+        "hint": "technology"},
+    {"name": "Wired",                "url": "https://www.wired.com/feed/rss",
+        "hint": "technology"},
+    {"name": "Ars Technica",         "url": "http://feeds.arstechnica.com/arstechnica/index",
+        "hint": "technology"},
+    # Business
+    {"name": "BBC Business",         "url": "http://feeds.bbci.co.uk/news/business/rss.xml",
+        "hint": "business"},
+    {"name": "Reuters Business",     "url": "https://feeds.reuters.com/reuters/businessNews",
+        "hint": "business"},
+    {"name": "CNBC",
+        "url": "https://www.cnbc.com/id/100003114/device/rss/rss.html",         "hint": "business"},
+    # Sports
+    {"name": "BBC Sport",            "url": "http://feeds.bbci.co.uk/sport/rss.xml",
+        "hint": "sports"},
+    {"name": "ESPN",                 "url": "https://www.espn.com/espn/rss/news",
+        "hint": "sports"},
+    {"name": "Sky Sports",           "url": "https://www.skysports.com/rss/12040",
+        "hint": "sports"},
+    # Health
+    {"name": "BBC Health",           "url": "http://feeds.bbci.co.uk/news/health/rss.xml",
+        "hint": "health"},
+    {"name": "Reuters Health",       "url": "https://feeds.reuters.com/reuters/healthNews",
+        "hint": "health"},
+    {"name": "WHO News",             "url": "https://www.who.int/rss-feeds/news-english.xml",
+        "hint": "health"},
+    # Science
+    {"name": "BBC Science",
+        "url": "http://feeds.bbci.co.uk/news/science_and_environment/rss.xml", "hint": "science"},
+    {"name": "NASA Breaking News",   "url": "https://www.nasa.gov/rss/dyn/breaking_news.rss",
+        "hint": "science"},
+    {"name": "New Scientist",        "url": "https://www.newscientist.com/feed/home/",
+        "hint": "science"},
+    {"name": "Science Daily",        "url": "https://www.sciencedaily.com/rss/all.xml",
+        "hint": "science"},
+    # Entertainment
+    {"name": "Entertainment Weekly", "url": "https://entertainmentweekly.com/category/movies/feed/",
+        "hint": "entertainment"},
+    {"name": "Hollywood Reporter",   "url": "https://www.hollywoodreporter.com/feed/",
+        "hint": "entertainment"},
+    {"name": "Variety",              "url": "https://variety.com/feed/",
+        "hint": "entertainment"},
+    # Politics
+    {"name": "BBC Politics",         "url": "http://feeds.bbci.co.uk/news/politics/rss.xml",
+        "hint": "politics"},
+    {"name": "Reuters Politics",     "url": "https://feeds.reuters.com/Reuters/PoliticsNews",
+        "hint": "politics"},
+    {"name": "The Hill",             "url": "https://thehill.com/feed/",
+        "hint": "politics"},
 ]
 
-# ─── In-memory cache ─────────────────────────────────────────────────────────
-news_cache = {
-    "articles": [],
-    "last_updated": None,
-    "is_scraping": False,
-    "stats": {"total": 0, "sources": 0, "categories": {}}
+# ---------------------------------------------------------------------------
+# Keyword-based categoriser (primary, instant, no network)
+# ---------------------------------------------------------------------------
+
+CATEGORY_KEYWORDS: dict[str, list[str]] = {
+    "technology": [
+        "tech", "ai", "artificial intelligence", "machine learning", "software",
+        "hardware", "computer", "digital", "cyber", "internet", "app", "startup",
+        "robot", "automation", "cloud", "5g", "quantum", "semiconductor", "chip",
+        "smartphone", "gadget", "programming", "developer", "open source", "data",
+        "algorithm", "neural", "gpt", "llm", "silicon valley", "elon musk tech",
+    ],
+    "business": [
+        "business", "economy", "market", "stock", "finance", "trade", "company",
+        "corporate", "investment", "bank", "revenue", "profit", "gdp", "inflation",
+        "recession", "cryptocurrency", "bitcoin", "ethereum", "wall street", "nasdaq",
+        "earnings", "merger", "acquisition", "ipo", "startup funding", "venture",
+    ],
+    "sports": [
+        "sport", "football", "soccer", "basketball", "tennis", "cricket", "baseball",
+        "olympic", "athlete", "match", "game", "tournament", "championship", "league",
+        "nfl", "nba", "fifa", "ufc", "boxing", "golf", "formula 1", "f1", "cycling",
+        "swimming", "rugby", "volleyball", "hockey", "esports", "world cup",
+    ],
+    "politics": [
+        "politic", "government", "election", "president", "congress", "senate",
+        "democrat", "republican", "vote", "policy", "law", "legislation", "minister",
+        "parliament", "white house", "kremlin", "ngo", "sanctions", "treaty", "nato",
+        "un", "united nations", "embassy", "diplomat", "campaign", "ballot", "trump",
+        "biden", "white house", "supreme court",
+    ],
+    "health": [
+        "health", "medical", "hospital", "disease", "doctor", "medicine", "treatment",
+        "vaccine", "mental health", "nutrition", "fitness", "cancer", "diabetes",
+        "covid", "virus", "pandemic", "epidemic", "surgery", "pharmacy", "clinical",
+        "study health", "obesity", "drug approval", "fda", "who health",
+    ],
+    "science": [
+        "science", "research", "study", "discovery", "space", "nasa", "climate",
+        "environment", "biology", "physics", "chemistry", "geology", "astronomy",
+        "planet", "mars", "moon", "black hole", "genome", "dna", "fossil", "evolution",
+        "ocean", "weather", "earthquake", "volcano", "species", "experiment",
+    ],
+    "entertainment": [
+        "entertainment", "movie", "music", "celebrity", "film", "actor", "singer",
+        "award", "concert", "show", "television", "streaming", "netflix", "disney",
+        "oscar", "grammy", "emmy", "box office", "album", "tour", "festival",
+        "hollywood", "bollywood", "trailer", "review", "tv series", "podcast",
+    ],
+    "world": [
+        "world", "international", "global", "country", "nation", "war", "conflict",
+        "diplomacy", "refugee", "migration", "protest", "crisis", "coup", "terror",
+        "attack", "explosion", "ceasefire", "troops", "military", "foreign",
+    ],
 }
 
+ALL_CATEGORY_LABELS = list(CATEGORY_KEYWORDS.keys())
 
-def get_article_id(url):
-    return hashlib.md5(url.encode()).hexdigest()[:12]
+# ---------------------------------------------------------------------------
+# In-memory cache (thread-safe)
+# ---------------------------------------------------------------------------
+
+_cache: dict = {
+    "articles": [],
+    "last_updated": 0.0,
+    "is_fetching": False,
+}
+_cache_lock = threading.Lock()
+
+# ---------------------------------------------------------------------------
+# Utility helpers
+# ---------------------------------------------------------------------------
 
 
-def classify_article(title, description=""):
-    """Use HuggingFace zero-shot classification or keyword fallback"""
-    text = f"{title}. {description}"[:512]
+def _clean_html(raw: str) -> str:
+    """Strip HTML tags and normalise whitespace."""
+    if not raw:
+        return ""
+    try:
+        text = BeautifulSoup(raw, "lxml").get_text(separator=" ")
+    except Exception:
+        text = re.sub(r"<[^>]+>", " ", raw)
+    return re.sub(r"\s+", " ", text).strip()
 
-    # Try HuggingFace classifier first
-    if classifier:
+
+def _article_id(url: str) -> str:
+    return hashlib.md5(url.encode("utf-8", errors="replace")).hexdigest()
+
+
+def _extract_image(entry: feedparser.FeedParserDict) -> str:
+    """Best-effort image URL from a feed entry."""
+    # media:thumbnail / media:content
+    for media_key in ("media_thumbnail", "media_content"):
+        items = entry.get(media_key, [])
+        if items and isinstance(items, list):
+            url = items[0].get("url", "")
+            if url:
+                return url
+
+    # enclosures
+    for enc in entry.get("enclosures", []):
+        if enc.get("type", "").startswith("image") and enc.get("href"):
+            return enc["href"]
+
+    # Parse first <img> in summary
+    summary = entry.get("summary", "") or entry.get(
+        "content", [{}])[0].get("value", "")
+    if summary:
         try:
-            result = classifier(text, CATEGORIES, multi_label=False)
-            return result['labels'][0], round(result['scores'][0] * 100, 1)
-        except:
+            soup = BeautifulSoup(summary, "lxml")
+            img = soup.find("img")
+            if img and img.get("src"):
+                return img["src"]
+        except Exception:
             pass
 
-    # Keyword fallback (better than nothing)
+    return ""
+
+
+def _parse_date(entry: feedparser.FeedParserDict) -> str:
+    """Return ISO-8601 date string or empty string."""
+    for key in ("published_parsed", "updated_parsed"):
+        t = entry.get(key)
+        if t:
+            try:
+                dt = datetime(*t[:6], tzinfo=timezone.utc)
+                return dt.isoformat()
+            except Exception:
+                pass
+    return ""
+
+
+# ---------------------------------------------------------------------------
+# Categorisation
+# ---------------------------------------------------------------------------
+
+def _keyword_score(text: str) -> dict[str, int]:
     text_lower = text.lower()
-    keyword_map = {
-        "Technology": ["tech", "ai", "software", "digital", "cyber", "robot", "app", "computer", "internet", "data", "hack", "code", "startup", "silicon", "quantum", "chip", "semiconductor"],
-        "Politics": ["government", "president", "election", "vote", "congress", "senate", "democrat", "republican", "parliament", "minister", "policy", "law", "political", "campaign", "trump", "biden"],
-        "Business": ["stock", "market", "economy", "finance", "investment", "trade", "company", "corporate", "revenue", "profit", "gdp", "inflation", "bank", "merger", "ipo", "startup"],
-        "Science": ["research", "study", "scientist", "discover", "space", "nasa", "climate", "physics", "biology", "chemistry", "fossil", "evolution", "genome", "experiment"],
-        "Health": ["health", "medical", "disease", "vaccine", "hospital", "doctor", "cancer", "covid", "drug", "treatment", "patient", "mental", "diet", "obesity", "virus"],
-        "Sports": ["sport", "game", "match", "player", "team", "champion", "league", "fifa", "nba", "nfl", "olympic", "tournament", "score", "goal", "win", "loss"],
-        "Entertainment": ["movie", "film", "music", "celebrity", "award", "oscar", "grammy", "actor", "singer", "show", "tv", "streaming", "netflix", "album", "concert"],
-        "Environment": ["climate", "environment", "pollution", "carbon", "renewable", "species", "extinction", "forest", "ocean", "green", "sustainability", "energy", "solar", "wind"],
-        "World": ["war", "conflict", "crisis", "international", "united nations", "nato", "refugee", "diplomacy", "sanctions", "territory", "border"],
-        "Education": ["school", "university", "student", "teacher", "education", "college", "degree", "learning", "curriculum", "scholarship"],
+    return {
+        cat: sum(1 for kw in kws if kw in text_lower)
+        for cat, kws in CATEGORY_KEYWORDS.items()
     }
 
-    scores = {cat: 0 for cat in CATEGORIES}
-    for cat, keywords in keyword_map.items():
-        for kw in keywords:
-            if kw in text_lower:
-                scores[cat] += 1
 
-    best = max(scores, key=scores.get)
-    confidence = min(scores[best] * 15, 95) if scores[best] > 0 else 40
-    return (best if scores[best] > 0 else "World"), confidence
+def _keyword_classify(title: str, description: str) -> tuple[str, int]:
+    text = f"{title} {description}"
+    scores = _keyword_score(text)
+    best = max(scores, key=scores.get)  # type: ignore[arg-type]
+    return best, scores[best]
 
 
-def summarize_article(text):
-    """Use HuggingFace summarizer or return trimmed text"""
-    if summarizer and len(text) > 200:
-        try:
-            result = summarizer(
-                text[:1000], max_length=80, min_length=30, do_sample=False)
-            return result[0]['summary_text']
-        except:
-            pass
-    # Fallback: first 200 chars
-    return text[:200].rsplit(' ', 1)[0] + "..." if len(text) > 200 else text
-
-
-def scrape_rss_feed(source_name, feed_url):
-    """Scrape a single RSS feed"""
-    articles = []
+def _hf_classify(text: str) -> Optional[str]:
+    """Zero-shot classify via HuggingFace free Inference API (no key needed).
+    Returns None on any failure so the caller can fall back gracefully."""
     try:
-        feed = feedparser.parse(feed_url)
-        for entry in feed.entries[:8]:  # max 8 per source
-            try:
-                title = entry.get('title', '').strip()
-                link = entry.get('link', '')
-                description = BeautifulSoup(entry.get('summary', entry.get(
-                    'description', '')), 'html.parser').get_text()[:500]
-                pub_date = entry.get('published', entry.get('updated', ''))
+        payload = {
+            "inputs": text[:512],
+            "parameters": {"candidate_labels": ALL_CATEGORY_LABELS},
+        }
+        resp = requests.post(HF_API_URL, json=payload, timeout=8)
+        if resp.status_code == 200:
+            data = resp.json()
+            if isinstance(data, dict) and "labels" in data:
+                return data["labels"][0]
+        # 503 means model is loading — ignore silently
+    except Exception:
+        pass
+    return None
 
-                if not title or not link:
+
+def categorise(title: str, description: str, hint: str) -> str:
+    """Multi-stage categorisation.
+
+    1. If the RSS feed already provides a strong hint (dedicated feed), use it.
+    2. Otherwise run keyword scoring.
+    3. If confidence is low (score < 2), call HuggingFace zero-shot API.
+    4. Final fallback: keyword winner or 'world'.
+    """
+    # combine for keyword scoring
+    kw_cat, kw_score = _keyword_classify(title, description)
+
+    if kw_score >= 3:
+        return kw_cat          # High confidence — skip network call
+
+    # Medium confidence: trust the feed hint if it makes sense
+    if hint and hint in ALL_CATEGORY_LABELS and kw_score >= 1:
+        return hint
+
+    # Low confidence — try HuggingFace
+    hf_cat = _hf_classify(f"{title}. {description[:200]}")
+    if hf_cat and hf_cat in ALL_CATEGORY_LABELS:
+        return hf_cat
+
+    # Ultimate fallback
+    if kw_score > 0:
+        return kw_cat
+    if hint and hint in ALL_CATEGORY_LABELS:
+        return hint
+    return "world"
+
+
+# ---------------------------------------------------------------------------
+# Scraping
+# ---------------------------------------------------------------------------
+
+def _scrape_feed(source: dict) -> list[dict]:
+    """Fetch and parse a single RSS feed; returns a list of article dicts."""
+    articles: list[dict] = []
+    try:
+        feed = feedparser.parse(
+            source["url"],
+            request_headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (compatible; NewsAggregatorBot/1.0)"
+                )
+            },
+        )
+        if feed.bozo and not feed.entries:
+            logger.warning("Bozo feed (parse error): %s", source["url"])
+            return articles
+
+        for entry in feed.entries[:MAX_ARTICLES_PER_FEED]:
+            try:
+                url = entry.get("link", "").strip()
+                if not url:
                     continue
 
-                # Parse date
-                try:
-                    if hasattr(entry, 'published_parsed') and entry.published_parsed:
-                        dt = datetime(*entry.published_parsed[:6])
-                        pub_date = dt.strftime("%b %d, %Y %H:%M")
-                    else:
-                        pub_date = datetime.now().strftime("%b %d, %Y %H:%M")
-                except:
-                    pub_date = datetime.now().strftime("%b %d, %Y %H:%M")
+                title = _clean_html(entry.get("title", "")).strip()
+                if not title:
+                    continue
 
-                # Classify
-                category, confidence = classify_article(title, description)
+                raw_summary = (
+                    entry.get("summary")
+                    or (entry.get("content") or [{}])[0].get("value", "")
+                    or ""
+                )
+                description = _clean_html(raw_summary)[:400]
 
-                # Get image
-                image_url = None
-                if 'media_content' in entry:
-                    for media in entry.get('media_content', []):
-                        if media.get('type', '').startswith('image'):
-                            image_url = media.get('url')
-                            break
-                if not image_url and 'links' in entry:
-                    for lnk in entry.get('links', []):
-                        if lnk.get('type', '').startswith('image'):
-                            image_url = lnk.get('href')
-                            break
-                if not image_url:
-                    # Use a category-based placeholder
-                    placeholders = {
-                        "Technology": "https://images.unsplash.com/photo-1518770660439-4636190af475?w=400&q=60",
-                        "Politics": "https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=400&q=60",
-                        "Business": "https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?w=400&q=60",
-                        "Science": "https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?w=400&q=60",
-                        "Health": "https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?w=400&q=60",
-                        "Sports": "https://images.unsplash.com/photo-1461896836934-ffe607ba8211?w=400&q=60",
-                        "Entertainment": "https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=400&q=60",
-                        "Environment": "https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05?w=400&q=60",
-                        "World": "https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=400&q=60",
-                        "Education": "https://images.unsplash.com/photo-1503676260728-1c00da094a0b?w=400&q=60",
+                category = categorise(title, description,
+                                      source.get("hint", "world"))
+                image = _extract_image(entry)
+                pub_date = _parse_date(entry)
+
+                articles.append(
+                    {
+                        "id": _article_id(url),
+                        "title": title,
+                        "description": description or "Click to read the full article.",
+                        "url": url,
+                        "image": image,
+                        "category": category,
+                        "source": source["name"],
+                        "published": pub_date,
                     }
-                    image_url = placeholders.get(
-                        category, "https://images.unsplash.com/photo-1504711434969-e33886168f5c?w=400&q=60")
-
-                summary = summarize_article(
-                    description) if description else title
-
-                articles.append({
-                    "id": get_article_id(link),
-                    "title": title,
-                    "source": source_name,
-                    "category": category,
-                    "confidence": confidence,
-                    "url": link,
-                    "summary": summary,
-                    "image": image_url,
-                    "date": pub_date,
-                    "timestamp": time.time()
-                })
+                )
             except Exception as e:
-                logger.debug(f"Error parsing entry from {source_name}: {e}")
-                continue
+                logger.debug("Skipping entry in %s: %s", source["name"], e)
+
     except Exception as e:
-        logger.warning(f"Failed to scrape {source_name} ({feed_url}): {e}")
+        logger.error("Failed to fetch %s: %s", source["url"], e)
+
     return articles
 
 
-def scrape_all_news():
-    """Scrape all news sources concurrently"""
-    global news_cache
-    if news_cache["is_scraping"]:
-        return
-
-    news_cache["is_scraping"] = True
-    logger.info("Starting news scrape...")
-
-    all_articles = []
-    seen_ids = set()
-
-    threads = []
-    results = []
-    lock = threading.Lock()
-
-    def scrape_and_collect(name, url):
-        arts = scrape_rss_feed(name, url)
-        with lock:
-            results.extend(arts)
-
-    for name, url in RSS_FEEDS.items():
-        t = threading.Thread(target=scrape_and_collect, args=(name, url))
-        threads.append(t)
-        t.start()
-
-    for t in threads:
-        t.join(timeout=15)
-
-    # Deduplicate
-    for article in results:
-        if article["id"] not in seen_ids:
-            seen_ids.add(article["id"])
-            all_articles.append(article)
-
-    # Sort by timestamp
-    all_articles.sort(key=lambda x: x.get("timestamp", 0), reverse=True)
-
-    # Update stats
-    category_counts = {}
-    for a in all_articles:
-        cat = a["category"]
-        category_counts[cat] = category_counts.get(cat, 0) + 1
-
-    sources_found = len(set(a["source"] for a in all_articles))
-
-    news_cache["articles"] = all_articles
-    news_cache["last_updated"] = datetime.now().strftime("%b %d, %Y %H:%M:%S")
-    news_cache["is_scraping"] = False
-    news_cache["stats"] = {
-        "total": len(all_articles),
-        "sources": sources_found,
-        "categories": category_counts
-    }
-
-    logger.info(
-        f"Scraping complete. {len(all_articles)} articles from {sources_found} sources.")
-
-# ─── Background auto-refresh every 15 minutes ────────────────────────────────
+def _deduplicate(articles: list[dict]) -> list[dict]:
+    seen_ids: set[str] = set()
+    seen_titles: set[str] = set()
+    out: list[dict] = []
+    for a in articles:
+        norm_title = re.sub(r"\s+", " ", a["title"].lower().strip())
+        if a["id"] in seen_ids or norm_title in seen_titles:
+            continue
+        seen_ids.add(a["id"])
+        seen_titles.add(norm_title)
+        out.append(a)
+    return out
 
 
-def auto_refresh():
+def scrape_all(use_threads: bool = True) -> list[dict]:
+    """Scrape all sources and return deduplicated, sorted articles."""
+    all_articles: list[dict] = []
+
+    if use_threads:
+        results: list[list[dict]] = [[] for _ in NEWS_SOURCES]
+
+        def worker(idx: int, src: dict) -> None:
+            results[idx] = _scrape_feed(src)
+
+        threads = [
+            threading.Thread(target=worker, args=(i, src), daemon=True)
+            for i, src in enumerate(NEWS_SOURCES)
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=REQUEST_TIMEOUT + 5)
+
+        for r in results:
+            all_articles.extend(r)
+    else:
+        for src in NEWS_SOURCES:
+            all_articles.extend(_scrape_feed(src))
+
+    all_articles = _deduplicate(all_articles)
+
+    # Sort: articles with images first, then by date (newest first)
+    all_articles.sort(
+        key=lambda a: (
+            0 if a.get("image") else 1,
+            a.get("published", ""),
+        ),
+        reverse=False,
+    )
+    # Re-sort published desc (the tuple sort above is a stable multi-key sort)
+    all_articles.sort(key=lambda a: a.get("published", ""), reverse=True)
+
+    logger.info("Scraped %d unique articles.", len(all_articles))
+    return all_articles
+
+
+# ---------------------------------------------------------------------------
+# Background auto-refresh
+# ---------------------------------------------------------------------------
+
+def _refresh_cache_if_stale() -> None:
+    with _cache_lock:
+        if _cache["is_fetching"]:
+            return
+        age = time.time() - _cache["last_updated"]
+        if age < CACHE_DURATION and _cache["articles"]:
+            return
+        _cache["is_fetching"] = True
+
+    try:
+        articles = scrape_all()
+    except Exception as e:
+        logger.error("scrape_all failed: %s", e)
+        articles = []
+    finally:
+        with _cache_lock:
+            if articles:
+                _cache["articles"] = articles
+                _cache["last_updated"] = time.time()
+            _cache["is_fetching"] = False
+
+
+def _background_refresh() -> None:
+    """Runs forever in a daemon thread, refreshing the cache every CACHE_DURATION."""
     while True:
-        scrape_all_news()
-        time.sleep(900)  # 15 minutes
+        try:
+            _refresh_cache_if_stale()
+        except Exception as e:
+            logger.error("Background refresh error: %s", e)
+        time.sleep(60)  # check every minute; actual refresh only when stale
 
 
-threading.Thread(target=auto_refresh, daemon=True).start()
+# ---------------------------------------------------------------------------
+# Flask routes
+# ---------------------------------------------------------------------------
 
-# ─── Routes ──────────────────────────────────────────────────────────────────
-
-
-@app.route('/')
+@app.route("/")
 def index():
-    return render_template('index.html')
+    return render_template("index.html")
 
 
-@app.route('/api/news')
-def get_news():
-    category = request.args.get('category', 'all')
-    source = request.args.get('source', 'all')
-    search = request.args.get('search', '').lower()
-    page = int(request.args.get('page', 1))
-    per_page = int(request.args.get('per_page', 20))
+@app.route("/api/news")
+def api_news():
+    _refresh_cache_if_stale()
 
-    articles = news_cache["articles"]
+    with _cache_lock:
+        articles = list(_cache["articles"])
+        last_updated = _cache["last_updated"]
+        is_fetching = _cache["is_fetching"]
 
-    if category != 'all':
-        articles = [a for a in articles if a['category'].lower() ==
-                    category.lower()]
-    if source != 'all':
-        articles = [a for a in articles if a['source'].lower() ==
-                    source.lower()]
+    # --- filters ---
+    category = request.args.get("category", "all").strip().lower()
+    search = request.args.get("search", "").strip().lower()
+    page = max(1, int(request.args.get("page", 1)))
+    per_page = min(50, max(1, int(request.args.get("per_page", 20))))
+
+    if category != "all" and category in ALL_CATEGORY_LABELS:
+        articles = [a for a in articles if a["category"] == category]
+
     if search:
-        articles = [a for a in articles if search in a['title'].lower(
-        ) or search in a['summary'].lower()]
+        articles = [
+            a for a in articles
+            if search in a["title"].lower() or search in a["description"].lower()
+        ]
 
     total = len(articles)
     start = (page - 1) * per_page
     end = start + per_page
-    paginated = articles[start:end]
+    page_articles = articles[start:end]
 
-    return jsonify({
-        "articles": paginated,
-        "total": total,
-        "page": page,
-        "pages": (total + per_page - 1) // per_page,
-        "last_updated": news_cache["last_updated"],
-        "is_scraping": news_cache["is_scraping"],
-        "stats": news_cache["stats"]
-    })
-
-
-@app.route('/api/refresh', methods=['POST'])
-def refresh_news():
-    if not news_cache["is_scraping"]:
-        threading.Thread(target=scrape_all_news, daemon=True).start()
-    return jsonify({"status": "refreshing", "is_scraping": True})
-
-
-@app.route('/api/stats')
-def get_stats():
-    return jsonify({
-        "stats": news_cache["stats"],
-        "last_updated": news_cache["last_updated"],
-        "is_scraping": news_cache["is_scraping"],
-        "model_loaded": classifier is not None,
-        "summarizer_loaded": summarizer is not None,
-        "sources_count": len(RSS_FEEDS)
-    })
+    return jsonify(
+        {
+            "articles": page_articles,
+            "total": total,
+            "page": page,
+            "per_page": per_page,
+            "pages": max(1, -(-total // per_page)),  # ceiling division
+            "last_updated": (
+                datetime.fromtimestamp(
+                    last_updated, tz=timezone.utc).isoformat()
+                if last_updated
+                else None
+            ),
+            "is_fetching": is_fetching,
+            "categories": ALL_CATEGORY_LABELS,
+        }
+    )
 
 
-@app.route('/api/sources')
-def get_sources():
-    sources = list(set(a["source"] for a in news_cache["articles"]))
-    return jsonify({"sources": sorted(sources)})
+@app.route("/api/refresh", methods=["POST"])
+def api_refresh():
+    """Force-expire the cache and trigger a fresh scrape asynchronously."""
+    with _cache_lock:
+        _cache["last_updated"] = 0.0   # expire immediately
+
+    thread = threading.Thread(target=_refresh_cache_if_stale, daemon=True)
+    thread.start()
+
+    return jsonify({"status": "refresh_started"})
 
 
-if __name__ == '__main__':
-    app.run(debug=True, port=5000, use_reloader=False)
+@app.route("/api/stats")
+def api_stats():
+    with _cache_lock:
+        articles = _cache["articles"]
+        last_updated = _cache["last_updated"]
+        is_fetching = _cache["is_fetching"]
+
+    counts: dict[str, int] = {}
+    for a in articles:
+        counts[a["category"]] = counts.get(a["category"], 0) + 1
+
+    return jsonify(
+        {
+            "total": len(articles),
+            "by_category": counts,
+            "sources": len(NEWS_SOURCES),
+            "last_updated": (
+                datetime.fromtimestamp(
+                    last_updated, tz=timezone.utc).isoformat()
+                if last_updated
+                else None
+            ),
+            "is_fetching": is_fetching,
+        }
+    )
+
+
+# ---------------------------------------------------------------------------
+# Startup
+# ---------------------------------------------------------------------------
+
+def _startup() -> None:
+    """Launch background threads; initial scrape is non-blocking so the
+    first HTTP request is served immediately (returns empty data while
+    articles are being fetched in the background)."""
+    logger.info("Scheduling initial news scrape in background …")
+    # Run the first scrape in a one-shot thread so startup is instant
+    initial = threading.Thread(
+        target=_refresh_cache_if_stale, daemon=True, name="initial-scrape")
+    initial.start()
+    bg = threading.Thread(target=_background_refresh,
+                          daemon=True, name="bg-refresh")
+    bg.start()
+    logger.info("Background refresh thread started.")
+
+
+if __name__ == "__main__":
+    _startup()
+    app.run(debug=False, host="0.0.0.0", port=5000, use_reloader=False)
+else:
+    # When imported by a WSGI server (e.g. gunicorn / vercel)
+    _startup()

@@ -1,7 +1,6 @@
-flask==3.0.0
-requests==2.31.0
-beautifulsoup4==4.12.2
-feedparser==6.0.10
-transformers==4.37.0
-torch
-sentencepiece
+flask==3.0.3
+requests==2.32.3
+beautifulsoup4==4.12.3
+feedparser==6.0.11
+lxml==5.2.2
+gunicorn==22.0.0
