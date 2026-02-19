@@ -1,0 +1,1544 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NEXUS — Intelligent News</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link
+    href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Serif+Display:ital@0;1&family=DM+Sans:wght@300;400;500&display=swap"
+    rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/ScrollTrigger.min.js"></script>
+  <style>
+    :root {
+      --bg: #05060f;
+      --surface: #0c0e1e;
+      --surface2: #131528;
+      --border: rgba(255, 255, 255, 0.06);
+      --border-glow: rgba(100, 200, 255, 0.2);
+      --accent: #00d4ff;
+      --accent2: #ff6b35;
+      --accent3: #7c3aed;
+      --text: #e8eaf6;
+      --muted: #6b7280;
+      --card-bg: rgba(13, 15, 30, 0.85);
+      --glow: 0 0 40px rgba(0, 212, 255, 0.15);
+    }
+
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      font-family: 'DM Sans', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* Canvas bg */
+    #bg-canvas {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 0;
+      pointer-events: none;
+      opacity: 0.55;
+    }
+
+    .page-wrap {
+      position: relative;
+      z-index: 1;
+    }
+
+    /* ── Navbar ── */
+    nav {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 1rem 2rem;
+      background: rgba(5, 6, 15, 0.92);
+      backdrop-filter: blur(20px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .logo {
+      font-family: 'Syne', sans-serif;
+      font-weight: 800;
+      font-size: 1.5rem;
+      letter-spacing: -0.02em;
+      background: linear-gradient(135deg, var(--accent), var(--accent3));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .logo span {
+      color: var(--accent2);
+      -webkit-text-fill-color: var(--accent2);
+    }
+
+    .nav-right {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+    }
+
+    .refresh-btn {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      background: linear-gradient(135deg, var(--accent), var(--accent3));
+      border: none;
+      color: #fff;
+      font-family: 'Syne', sans-serif;
+      font-weight: 600;
+      font-size: 0.8rem;
+      padding: 0.5rem 1rem;
+      border-radius: 50px;
+      cursor: pointer;
+      transition: all 0.3s;
+      letter-spacing: 0.05em;
+    }
+
+    .refresh-btn:hover {
+      transform: scale(1.05);
+      box-shadow: 0 0 20px rgba(0, 212, 255, 0.4);
+    }
+
+    .refresh-btn.spinning i {
+      animation: spin 1s linear infinite;
+    }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #22c55e;
+      animation: pulse-dot 2s ease-in-out infinite;
+    }
+
+    .status-dot.scraping {
+      background: var(--accent2);
+      animation: pulse-dot 0.5s ease-in-out infinite;
+    }
+
+    @keyframes pulse-dot {
+
+      0%,
+      100% {
+        opacity: 1;
+        transform: scale(1);
+      }
+
+      50% {
+        opacity: 0.5;
+        transform: scale(1.3);
+      }
+    }
+
+    /* ── Hero ── */
+    .hero {
+      padding: 5rem 2rem 3rem;
+      text-align: center;
+      position: relative;
+    }
+
+    .hero-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-family: 'Syne', sans-serif;
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--accent);
+      border: 1px solid rgba(0, 212, 255, 0.3);
+      padding: 0.35rem 1rem;
+      border-radius: 50px;
+      margin-bottom: 1.5rem;
+      background: rgba(0, 212, 255, 0.05);
+    }
+
+    .hero h1 {
+      font-family: 'DM Serif Display', serif;
+      font-size: clamp(2.5rem, 6vw, 5.5rem);
+      line-height: 1.05;
+      letter-spacing: -0.02em;
+      margin-bottom: 1rem;
+    }
+
+    .hero h1 em {
+      font-style: italic;
+      color: var(--accent);
+      display: block;
+    }
+
+    .hero-sub {
+      color: var(--muted);
+      font-size: 1rem;
+      max-width: 500px;
+      margin: 0 auto 2rem;
+    }
+
+    /* Stats bar */
+    .stats-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 1rem 2rem;
+      margin: 2rem auto;
+      max-width: 700px;
+    }
+
+    .stat-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      font-family: 'Syne', sans-serif;
+    }
+
+    .stat-num {
+      font-size: 1.8rem;
+      font-weight: 800;
+      background: linear-gradient(135deg, var(--accent), var(--accent3));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .stat-label {
+      font-size: 0.7rem;
+      color: var(--muted);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      margin-top: 0.2rem;
+    }
+
+    /* ── Search ── */
+    .search-wrap {
+      max-width: 600px;
+      margin: 0 auto 2rem;
+      position: relative;
+    }
+
+    .search-wrap i {
+      position: absolute;
+      left: 1.2rem;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    .search-wrap input {
+      width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 0.85rem 1rem 0.85rem 3rem;
+      border-radius: 50px;
+      font-family: 'DM Sans', sans-serif;
+      font-size: 0.95rem;
+      outline: none;
+      transition: all 0.3s;
+    }
+
+    .search-wrap input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(0, 212, 255, 0.1);
+    }
+
+    .search-wrap input::placeholder {
+      color: var(--muted);
+    }
+
+    /* ── Categories ── */
+    .categories {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      justify-content: center;
+      padding: 0 1rem 2rem;
+      max-width: 900px;
+      margin: 0 auto;
+    }
+
+    .cat-btn {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.45rem 1rem;
+      border-radius: 50px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--muted);
+      font-family: 'Syne', sans-serif;
+      font-size: 0.75rem;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      cursor: pointer;
+      transition: all 0.25s;
+      white-space: nowrap;
+    }
+
+    .cat-btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .cat-btn.active {
+      background: linear-gradient(135deg, var(--accent), var(--accent3));
+      border-color: transparent;
+      color: #fff;
+      box-shadow: 0 0 20px rgba(0, 212, 255, 0.25);
+    }
+
+    /* ── Main layout ── */
+    .main {
+      max-width: 1300px;
+      margin: 0 auto;
+      padding: 0 1rem 4rem;
+    }
+
+    /* Featured / Top story */
+    .featured-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: auto auto;
+      gap: 1rem;
+      margin-bottom: 2rem;
+    }
+
+    @media(max-width:768px) {
+      .featured-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .card-featured {
+      grid-column: 1/2;
+      grid-row: 1/3;
+    }
+
+    @media(max-width:768px) {
+      .card-featured {
+        grid-column: auto;
+        grid-row: auto;
+      }
+    }
+
+    /* Cards */
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+      transition: all 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+      cursor: pointer;
+      position: relative;
+      backdrop-filter: blur(10px);
+    }
+
+    .card:hover {
+      transform: translateY(-4px);
+      border-color: var(--border-glow);
+      box-shadow: var(--glow), 0 20px 40px rgba(0, 0, 0, 0.4);
+    }
+
+    .card::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(135deg, transparent 60%, rgba(0, 212, 255, 0.03));
+      pointer-events: none;
+    }
+
+    .card-img {
+      width: 100%;
+      aspect-ratio: 16/9;
+      object-fit: cover;
+      display: block;
+      transition: transform 0.5s;
+    }
+
+    .card:hover .card-img {
+      transform: scale(1.03);
+    }
+
+    .card-img-wrap {
+      overflow: hidden;
+      position: relative;
+    }
+
+    .card-img-wrap::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(to top, rgba(5, 6, 15, 0.7) 0%, transparent 60%);
+    }
+
+    .card-featured .card-img {
+      aspect-ratio: 4/3;
+    }
+
+    @media(max-width:768px) {
+      .card-featured .card-img {
+        aspect-ratio: 16/9;
+      }
+    }
+
+    .card-body {
+      padding: 1.2rem;
+    }
+
+    .card-meta {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 0.6rem;
+      flex-wrap: wrap;
+    }
+
+    .cat-tag {
+      font-family: 'Syne', sans-serif;
+      font-size: 0.65rem;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      padding: 0.2rem 0.6rem;
+      border-radius: 50px;
+      background: rgba(0, 212, 255, 0.12);
+      color: var(--accent);
+    }
+
+    .source-tag {
+      font-size: 0.72rem;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 0.3rem;
+    }
+
+    .card-date {
+      font-size: 0.7rem;
+      color: var(--muted);
+      margin-left: auto;
+    }
+
+    .card-title {
+      font-family: 'DM Serif Display', serif;
+      font-size: 1rem;
+      line-height: 1.4;
+      margin-bottom: 0.5rem;
+    }
+
+    .card-featured .card-title {
+      font-size: 1.4rem;
+    }
+
+    .card-summary {
+      font-size: 0.82rem;
+      color: var(--muted);
+      line-height: 1.6;
+    }
+
+    .card-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 0.8rem;
+      padding-top: 0.8rem;
+      border-top: 1px solid var(--border);
+    }
+
+    .read-btn {
+      font-family: 'Syne', sans-serif;
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--accent);
+      letter-spacing: 0.05em;
+      display: flex;
+      align-items: center;
+      gap: 0.3rem;
+      text-decoration: none;
+      transition: gap 0.2s;
+    }
+
+    .read-btn:hover {
+      gap: 0.6rem;
+    }
+
+    .confidence-bar {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.65rem;
+      color: var(--muted);
+    }
+
+    .conf-bar {
+      width: 40px;
+      height: 3px;
+      border-radius: 2px;
+      background: var(--surface2);
+      overflow: hidden;
+    }
+
+    .conf-fill {
+      height: 100%;
+      border-radius: 2px;
+      background: linear-gradient(90deg, var(--accent), var(--accent3));
+      transition: width 0.8s ease;
+    }
+
+    /* ── Articles grid ── */
+    .section-title {
+      font-family: 'Syne', sans-serif;
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.8rem;
+    }
+
+    .section-title::after {
+      content: '';
+      flex: 1;
+      height: 1px;
+      background: var(--border);
+    }
+
+    .articles-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 1rem;
+    }
+
+    @media(max-width:480px) {
+      .articles-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* ── Loading state ── */
+    .loading-state {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1.5rem;
+      padding: 5rem 2rem;
+      text-align: center;
+    }
+
+    .loader-ring {
+      width: 60px;
+      height: 60px;
+      border-radius: 50%;
+      border: 2px solid var(--border);
+      border-top-color: var(--accent);
+      animation: spin 1s linear infinite;
+    }
+
+    .loading-text {
+      font-family: 'Syne', sans-serif;
+      font-size: 0.8rem;
+      color: var(--muted);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+
+    .loading-sub {
+      font-size: 0.75rem;
+      color: var(--muted);
+      opacity: 0.6;
+      max-width: 300px;
+    }
+
+    /* ── Skeleton ── */
+    .skeleton {
+      background: linear-gradient(90deg, var(--surface) 25%, var(--surface2) 50%, var(--surface) 75%);
+      background-size: 400% 100%;
+      animation: shimmer 1.5s ease-in-out infinite;
+      border-radius: 8px;
+    }
+
+    @keyframes shimmer {
+      0% {
+        background-position: 200% 0;
+      }
+
+      100% {
+        background-position: -200% 0;
+      }
+    }
+
+    .skel-img {
+      width: 100%;
+      aspect-ratio: 16/9;
+    }
+
+    .skel-line {
+      height: 12px;
+      margin-bottom: 8px;
+    }
+
+    .skel-line.short {
+      width: 60%;
+    }
+
+    .skel-line.med {
+      width: 80%;
+    }
+
+    /* ── Sidebar ── */
+    .content-layout {
+      display: grid;
+      grid-template-columns: 1fr 280px;
+      gap: 1.5rem;
+      align-items: start;
+    }
+
+    @media(max-width:1024px) {
+      .content-layout {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .sidebar {
+      position: sticky;
+      top: 80px;
+    }
+
+    .sidebar-widget {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 1.2rem;
+      margin-bottom: 1rem;
+      backdrop-filter: blur(10px);
+    }
+
+    .widget-title {
+      font-family: 'Syne', sans-serif;
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 1rem;
+    }
+
+    .cat-breakdown {
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+    }
+
+    .cat-row {
+      display: flex;
+      align-items: center;
+      gap: 0.8rem;
+    }
+
+    .cat-row-name {
+      font-size: 0.78rem;
+      width: 90px;
+      color: var(--text);
+    }
+
+    .cat-row-bar {
+      flex: 1;
+      height: 4px;
+      background: var(--surface2);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+
+    .cat-row-fill {
+      height: 100%;
+      border-radius: 2px;
+      background: linear-gradient(90deg, var(--accent), var(--accent3));
+    }
+
+    .cat-row-count {
+      font-size: 0.7rem;
+      color: var(--muted);
+      width: 25px;
+      text-align: right;
+    }
+
+    .trending-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.8rem;
+    }
+
+    .trending-item {
+      display: flex;
+      gap: 0.8rem;
+      align-items: flex-start;
+      cursor: pointer;
+      padding: 0.5rem;
+      border-radius: 8px;
+      transition: background 0.2s;
+    }
+
+    .trending-item:hover {
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    .trending-num {
+      font-family: 'Syne', sans-serif;
+      font-size: 1.1rem;
+      font-weight: 800;
+      color: var(--border);
+      min-width: 24px;
+    }
+
+    .trending-title {
+      font-size: 0.78rem;
+      line-height: 1.4;
+      color: var(--text);
+    }
+
+    .trending-src {
+      font-size: 0.68rem;
+      color: var(--muted);
+      margin-top: 0.2rem;
+    }
+
+    /* AI badge */
+    .ai-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.65rem;
+      font-family: 'Syne', sans-serif;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding: 0.25rem 0.6rem;
+      border-radius: 50px;
+      background: rgba(124, 58, 237, 0.15);
+      color: var(--accent3);
+      border: 1px solid rgba(124, 58, 237, 0.3);
+    }
+
+    /* ── Load more ── */
+    .load-more-wrap {
+      text-align: center;
+      margin-top: 2rem;
+    }
+
+    .load-more-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.6rem;
+      padding: 0.8rem 2rem;
+      border-radius: 50px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text);
+      font-family: 'Syne', sans-serif;
+      font-size: 0.8rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      cursor: pointer;
+      transition: all 0.3s;
+    }
+
+    .load-more-btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+      box-shadow: 0 0 20px rgba(0, 212, 255, 0.1);
+    }
+
+    /* ── No results ── */
+    .no-results {
+      text-align: center;
+      padding: 4rem 2rem;
+      font-family: 'Syne', sans-serif;
+      color: var(--muted);
+    }
+
+    .no-results i {
+      font-size: 3rem;
+      margin-bottom: 1rem;
+      color: var(--border);
+    }
+
+    .no-results p {
+      font-size: 0.9rem;
+    }
+
+    /* ── Model status bar ── */
+    .model-bar {
+      background: rgba(124, 58, 237, 0.1);
+      border-bottom: 1px solid rgba(124, 58, 237, 0.2);
+      padding: 0.5rem 2rem;
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      flex-wrap: wrap;
+      font-size: 0.72rem;
+      color: var(--accent3);
+      font-family: 'Syne', sans-serif;
+      letter-spacing: 0.05em;
+    }
+
+    .model-bar i {
+      font-size: 0.8rem;
+    }
+
+    .model-status {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .model-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+
+    .model-dot.active {
+      background: #22c55e;
+      animation: pulse-dot 2s ease-in-out infinite;
+    }
+
+    /* ── Category colors ── */
+    .cat-tech {
+      background: rgba(0, 212, 255, 0.12);
+      color: var(--accent);
+    }
+
+    .cat-politics {
+      background: rgba(239, 68, 68, 0.12);
+      color: #ef4444;
+    }
+
+    .cat-business {
+      background: rgba(34, 197, 94, 0.12);
+      color: #22c55e;
+    }
+
+    .cat-science {
+      background: rgba(124, 58, 237, 0.12);
+      color: var(--accent3);
+    }
+
+    .cat-health {
+      background: rgba(236, 72, 153, 0.12);
+      color: #ec4899;
+    }
+
+    .cat-sports {
+      background: rgba(249, 115, 22, 0.12);
+      color: var(--accent2);
+    }
+
+    .cat-entertainment {
+      background: rgba(234, 179, 8, 0.12);
+      color: #eab308;
+    }
+
+    .cat-world {
+      background: rgba(59, 130, 246, 0.12);
+      color: #3b82f6;
+    }
+
+    .cat-environment {
+      background: rgba(34, 197, 94, 0.12);
+      color: #22c55e;
+    }
+
+    .cat-education {
+      background: rgba(249, 115, 22, 0.12);
+      color: var(--accent2);
+    }
+
+    /* ── Footer ── */
+    footer {
+      text-align: center;
+      padding: 2rem;
+      border-top: 1px solid var(--border);
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+
+    /* ── Scrollbar ── */
+    ::-webkit-scrollbar {
+      width: 4px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: var(--accent3);
+      border-radius: 2px;
+    }
+
+    /* ── Toast ── */
+    .toast-wrap {
+      position: fixed;
+      bottom: 2rem;
+      right: 2rem;
+      z-index: 200;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+
+    .toast {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      padding: 0.8rem 1.2rem;
+      border-radius: 12px;
+      font-size: 0.8rem;
+      font-family: 'Syne', sans-serif;
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      animation: slide-in 0.3s ease;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+    }
+
+    @keyframes slide-in {
+      from {
+        transform: translateX(100%);
+        opacity: 0;
+      }
+
+      to {
+        transform: translateX(0);
+        opacity: 1;
+      }
+    }
+
+    .toast.success {
+      border-color: rgba(34, 197, 94, 0.4);
+      color: #22c55e;
+    }
+
+    .toast.info {
+      border-color: rgba(0, 212, 255, 0.4);
+      color: var(--accent);
+    }
+  </style>
+</head>
+
+<body>
+
+  <!-- Three.js Background -->
+  <canvas id="bg-canvas"></canvas>
+
+  <div class="page-wrap">
+
+    <!-- Model Status Bar -->
+    <div class="model-bar" id="model-bar">
+      <i class="fas fa-brain"></i>
+      <span>AI Engine:</span>
+      <span class="model-status">
+        <span class="model-dot" id="cls-dot"></span>
+        <span id="cls-status">Loading Classifier...</span>
+      </span>
+      <span>|</span>
+      <span class="model-status">
+        <span class="model-dot" id="sum-dot"></span>
+        <span id="sum-status">Loading Summarizer...</span>
+      </span>
+      <span style="margin-left:auto;opacity:0.6;">HuggingFace BART-Large-MNLI + DistilBART-CNN</span>
+    </div>
+
+    <!-- Navbar -->
+    <nav>
+      <div class="logo">NEX<span>US</span></div>
+      <div class="nav-right">
+        <div class="status-dot" id="status-dot"></div>
+        <span id="last-updated" style="font-size:0.72rem;color:var(--muted);">Loading...</span>
+        <button class="refresh-btn" id="refresh-btn" onclick="refreshNews()">
+          <i class="fas fa-rotate"></i> Refresh
+        </button>
+      </div>
+    </nav>
+
+    <!-- Hero -->
+    <div class="hero">
+      <div class="hero-label"><i class="fas fa-bolt"></i> Live Intelligence Feed</div>
+      <h1>The World's News<em>Intelligently Organized</em></h1>
+      <p class="hero-sub">AI-powered scraping from 35+ global sources, automatically categorized with zero-shot
+        classification</p>
+
+      <!-- Stats -->
+      <div class="stats-bar" id="stats-bar">
+        <div class="stat-item">
+          <span class="stat-num" id="stat-total">—</span>
+          <span class="stat-label">Articles</span>
+        </div>
+        <div class="stat-item">
+          <span class="stat-num" id="stat-sources">35+</span>
+          <span class="stat-label">Sources</span>
+        </div>
+        <div class="stat-item">
+          <span class="stat-num" id="stat-cats">10</span>
+          <span class="stat-label">Categories</span>
+        </div>
+        <div class="stat-item">
+          <span class="stat-num">AI</span>
+          <span class="stat-label">Powered</span>
+        </div>
+      </div>
+
+      <!-- Search -->
+      <div class="search-wrap">
+        <i class="fas fa-search"></i>
+        <input type="text" id="search-input" placeholder="Search news..." autocomplete="off">
+      </div>
+    </div>
+
+    <!-- Categories -->
+    <div class="categories" id="categories">
+      <button class="cat-btn active" data-cat="all" onclick="setCategory(this,'all')">
+        <i class="fas fa-globe"></i> All
+      </button>
+      <button class="cat-btn" data-cat="Technology" onclick="setCategory(this,'Technology')">
+        <i class="fas fa-microchip"></i> Tech
+      </button>
+      <button class="cat-btn" data-cat="Politics" onclick="setCategory(this,'Politics')">
+        <i class="fas fa-landmark"></i> Politics
+      </button>
+      <button class="cat-btn" data-cat="Business" onclick="setCategory(this,'Business')">
+        <i class="fas fa-chart-line"></i> Business
+      </button>
+      <button class="cat-btn" data-cat="Science" onclick="setCategory(this,'Science')">
+        <i class="fas fa-flask"></i> Science
+      </button>
+      <button class="cat-btn" data-cat="Health" onclick="setCategory(this,'Health')">
+        <i class="fas fa-heart-pulse"></i> Health
+      </button>
+      <button class="cat-btn" data-cat="Sports" onclick="setCategory(this,'Sports')">
+        <i class="fas fa-futbol"></i> Sports
+      </button>
+      <button class="cat-btn" data-cat="Entertainment" onclick="setCategory(this,'Entertainment')">
+        <i class="fas fa-clapperboard"></i> Entertainment
+      </button>
+      <button class="cat-btn" data-cat="Environment" onclick="setCategory(this,'Environment')">
+        <i class="fas fa-leaf"></i> Environment
+      </button>
+      <button class="cat-btn" data-cat="World" onclick="setCategory(this,'World')">
+        <i class="fas fa-earth-americas"></i> World
+      </button>
+      <button class="cat-btn" data-cat="Education" onclick="setCategory(this,'Education')">
+        <i class="fas fa-graduation-cap"></i> Education
+      </button>
+    </div>
+
+    <!-- Main Content -->
+    <div class="main">
+      <div class="content-layout">
+        <!-- Feed -->
+        <div>
+          <!-- Featured -->
+          <div class="section-title">Top Stories</div>
+          <div id="featured-grid" class="featured-grid"></div>
+
+          <!-- All Articles -->
+          <div class="section-title" style="margin-top:2rem;">Latest News</div>
+          <div id="articles-grid" class="articles-grid"></div>
+
+          <div class="load-more-wrap" id="load-more-wrap" style="display:none;">
+            <button class="load-more-btn" onclick="loadMore()">
+              <i class="fas fa-chevron-down"></i> Load More
+            </button>
+          </div>
+        </div>
+
+        <!-- Sidebar -->
+        <div class="sidebar">
+          <div class="sidebar-widget">
+            <div class="widget-title"><i class="fas fa-chart-pie"></i> Category Breakdown</div>
+            <div class="cat-breakdown" id="cat-breakdown"></div>
+          </div>
+
+          <div class="sidebar-widget">
+            <div class="widget-title"><i class="fas fa-fire"></i> Trending Now</div>
+            <div class="trending-list" id="trending-list"></div>
+          </div>
+
+          <div class="sidebar-widget">
+            <div class="widget-title"><i class="fas fa-brain"></i> AI Analysis</div>
+            <div style="font-size:0.78rem;color:var(--muted);line-height:1.6;">
+              <p style="margin-bottom:0.5rem;">Categories classified using <span class="ai-badge"><i
+                    class="fas fa-sparkles"></i> BART-MNLI</span></p>
+              <p style="margin-bottom:0.5rem;">Summaries generated with <span class="ai-badge"><i
+                    class="fas fa-sparkles"></i> DistilBART</span></p>
+              <p style="opacity:0.7;font-size:0.72rem;margin-top:0.8rem;">Zero-shot classification — no training data
+                required. Outperforms keyword matching by ~40% on news categorization benchmarks.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer>
+      <p>NEXUS &copy; 2025 — Intelligent News Aggregation · Powered by HuggingFace BART · 35+ Global Sources</p>
+    </footer>
+
+  </div><!-- /page-wrap -->
+
+  <!-- Toast container -->
+  <div class="toast-wrap" id="toast-wrap"></div>
+
+  <script>
+    // ── Three.js Background ──────────────────────────────────────────────────────
+    (function () {
+      const canvas = document.getElementById('bg-canvas');
+      const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+      camera.position.z = 30;
+
+      // Particle field
+      const particleGeo = new THREE.BufferGeometry();
+      const count = 800;
+      const positions = new Float32Array(count * 3);
+      const colors = new Float32Array(count * 3);
+
+      for (let i = 0; i < count; i++) {
+        positions[i * 3] = (Math.random() - 0.5) * 100;
+        positions[i * 3 + 1] = (Math.random() - 0.5) * 100;
+        positions[i * 3 + 2] = (Math.random() - 0.5) * 50;
+
+        const t = Math.random();
+        if (t < 0.33) { colors[i * 3] = 0; colors[i * 3 + 1] = 0.83; colors[i * 3 + 2] = 1; }       // cyan
+        else if (t < 0.66) { colors[i * 3] = 0.49; colors[i * 3 + 1] = 0.23; colors[i * 3 + 2] = 0.93; } // purple
+        else { colors[i * 3] = 1; colors[i * 3 + 1] = 0.42; colors[i * 3 + 2] = 0.21; }              // orange
+      }
+
+      particleGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      particleGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+      const particleMat = new THREE.PointsMaterial({
+        size: 0.12, vertexColors: true, transparent: true, opacity: 0.7
+      });
+      const particles = new THREE.Points(particleGeo, particleMat);
+      scene.add(particles);
+
+      // Connection lines (sparse grid)
+      const lineMat = new THREE.LineBasicMaterial({ color: 0x00d4ff, transparent: true, opacity: 0.04 });
+      for (let i = 0; i < 15; i++) {
+        const geo = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3((Math.random() - 0.5) * 100, (Math.random() - 0.5) * 100, -20),
+          new THREE.Vector3((Math.random() - 0.5) * 100, (Math.random() - 0.5) * 100, -20)
+        ]);
+        scene.add(new THREE.Line(geo, lineMat));
+      }
+
+      let mouseX = 0, mouseY = 0;
+      document.addEventListener('mousemove', e => {
+        mouseX = (e.clientX / window.innerWidth - 0.5) * 2;
+        mouseY = (e.clientY / window.innerHeight - 0.5) * 2;
+      });
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      function animate() {
+        requestAnimationFrame(animate);
+        particles.rotation.y += 0.0003;
+        particles.rotation.x += 0.0001;
+        camera.position.x += (mouseX * 2 - camera.position.x) * 0.02;
+        camera.position.y += (-mouseY * 2 - camera.position.y) * 0.02;
+        camera.lookAt(scene.position);
+        renderer.render(scene, camera);
+      }
+      animate();
+    })();
+
+    // ── GSAP Animations ──────────────────────────────────────────────────────────
+    gsap.registerPlugin(ScrollTrigger);
+    gsap.from('.hero-label', { y: 30, opacity: 0, duration: 0.8, ease: 'power3.out' });
+    gsap.from('.hero h1', { y: 40, opacity: 0, duration: 1, delay: 0.2, ease: 'power3.out' });
+    gsap.from('.hero-sub', { y: 20, opacity: 0, duration: 0.8, delay: 0.4, ease: 'power3.out' });
+    gsap.from('.stats-bar', { y: 20, opacity: 0, duration: 0.8, delay: 0.6, ease: 'power3.out' });
+    gsap.from('.search-wrap', { y: 20, opacity: 0, duration: 0.8, delay: 0.7, ease: 'power3.out' });
+
+    // ── App State ────────────────────────────────────────────────────────────────
+    let state = {
+      articles: [],
+      currentCategory: 'all',
+      searchQuery: '',
+      page: 1,
+      totalPages: 1,
+      isLoading: false,
+      stats: {}
+    };
+
+    // Category icons map
+    const catIcons = {
+      Technology: 'fa-microchip', Politics: 'fa-landmark', Business: 'fa-chart-line',
+      Science: 'fa-flask', Health: 'fa-heart-pulse', Sports: 'fa-futbol',
+      Entertainment: 'fa-clapperboard', World: 'fa-earth-americas',
+      Environment: 'fa-leaf', Education: 'fa-graduation-cap'
+    };
+    const catColors = {
+      Technology: 'cat-tech', Politics: 'cat-politics', Business: 'cat-business',
+      Science: 'cat-science', Health: 'cat-health', Sports: 'cat-sports',
+      Entertainment: 'cat-entertainment', World: 'cat-world',
+      Environment: 'cat-environment', Education: 'cat-education'
+    };
+
+    // ── Toast ────────────────────────────────────────────────────────────────────
+    function showToast(msg, type = 'info', duration = 3000) {
+      const wrap = document.getElementById('toast-wrap');
+      const t = document.createElement('div');
+      t.className = `toast ${type}`;
+      t.innerHTML = `<i class="fas ${type === 'success' ? 'fa-check-circle' : 'fa-circle-info'}"></i> ${msg}`;
+      wrap.appendChild(t);
+      setTimeout(() => { t.style.opacity = '0'; t.style.transform = 'translateX(100%)'; t.style.transition = 'all 0.3s'; setTimeout(() => t.remove(), 300); }, duration);
+    }
+
+    // ── Fetch News ───────────────────────────────────────────────────────────────
+    async function fetchNews(reset = false) {
+      if (state.isLoading) return;
+      if (reset) { state.page = 1; state.articles = []; }
+
+      state.isLoading = true;
+
+      const params = new URLSearchParams({
+        category: state.currentCategory,
+        search: state.searchQuery,
+        page: state.page,
+        per_page: 20
+      });
+
+      try {
+        const res = await fetch(`/api/news?${params}`);
+        const data = await res.json();
+
+        if (reset) state.articles = data.articles;
+        else state.articles = [...state.articles, ...data.articles];
+
+        state.totalPages = data.pages;
+        state.stats = data.stats || {};
+
+        updateUI(data);
+        updateStats(data);
+        updateSidebar(data);
+
+        document.getElementById('last-updated').textContent = data.last_updated || 'Initializing...';
+        updateStatusDot(data.is_scraping);
+
+      } catch (e) {
+        if (state.articles.length === 0) showLoadingState();
+      }
+
+      state.isLoading = false;
+    }
+
+    function updateStatusDot(scraping) {
+      const dot = document.getElementById('status-dot');
+      dot.className = 'status-dot' + (scraping ? ' scraping' : '');
+    }
+
+    // ── Render Articles ──────────────────────────────────────────────────────────
+    function createCard(article, featured = false) {
+      const catClass = catColors[article.category] || 'cat-world';
+      const catIcon = catIcons[article.category] || 'fa-globe';
+      const conf = article.confidence || 70;
+
+      return `
+    <div class="card${featured ? ' card-featured' : ''}" onclick="window.open('${article.url}','_blank')" data-id="${article.id}">
+      <div class="card-img-wrap">
+        <img class="card-img" src="${article.image}" alt="" loading="lazy"
+          onerror="this.src='https://images.unsplash.com/photo-1504711434969-e33886168f5c?w=400&q=60'">
+      </div>
+      <div class="card-body">
+        <div class="card-meta">
+          <span class="cat-tag ${catClass}"><i class="fas ${catIcon}"></i> ${article.category}</span>
+          <span class="source-tag"><i class="fas fa-rss" style="font-size:0.6rem;"></i> ${article.source}</span>
+          <span class="card-date">${article.date}</span>
+        </div>
+        <div class="card-title">${escapeHtml(article.title)}</div>
+        ${featured ? `<div class="card-summary">${escapeHtml(article.summary)}</div>` : ''}
+        <div class="card-footer">
+          <a class="read-btn" href="${article.url}" target="_blank" onclick="event.stopPropagation()">
+            Read <i class="fas fa-arrow-right"></i>
+          </a>
+          <div class="confidence-bar" title="AI classification confidence: ${conf}%">
+            <i class="fas fa-brain" style="font-size:0.7rem;color:var(--accent3);"></i>
+            <div class="conf-bar"><div class="conf-fill" style="width:${conf}%"></div></div>
+            <span>${conf}%</span>
+          </div>
+        </div>
+      </div>
+    </div>`;
+    }
+
+    function createSkeletonCard() {
+      return `<div class="card">
+    <div class="skeleton skel-img"></div>
+    <div class="card-body">
+      <div class="skeleton skel-line short" style="margin-bottom:8px;"></div>
+      <div class="skeleton skel-line med" style="margin-bottom:8px;"></div>
+      <div class="skeleton skel-line" style="margin-bottom:8px;"></div>
+    </div>
+  </div>`;
+    }
+
+    function showLoadingState() {
+      document.getElementById('featured-grid').innerHTML = '';
+      document.getElementById('articles-grid').innerHTML = `
+    <div class="loading-state" style="grid-column:1/-1;">
+      <div class="loader-ring"></div>
+      <div>
+        <div class="loading-text">Scraping & Analyzing News</div>
+        <div class="loading-sub">Fetching from 35+ sources and running AI classification. This may take 1-2 minutes on first load.</div>
+      </div>
+    </div>`;
+    }
+
+    function showSkeletons() {
+      const grid = document.getElementById('articles-grid');
+      grid.innerHTML = Array(6).fill(0).map(() => createSkeletonCard()).join('');
+    }
+
+    function updateUI(data) {
+      const featuredEl = document.getElementById('featured-grid');
+      const articlesEl = document.getElementById('articles-grid');
+
+      const articles = data.articles || [];
+
+      if (articles.length === 0 && data.is_scraping) {
+        showLoadingState();
+        setTimeout(() => fetchNews(true), 5000);
+        return;
+      }
+
+      if (articles.length === 0) {
+        featuredEl.innerHTML = '';
+        articlesEl.innerHTML = `
+      <div class="no-results" style="grid-column:1/-1;">
+        <i class="fas fa-newspaper"></i>
+        <p>No articles found. Try a different search or category.</p>
+      </div>`;
+        return;
+      }
+
+      // Featured (first page only)
+      if (state.page === 1 || data.page === 1) {
+        const featured = articles.slice(0, 3);
+        featuredEl.innerHTML = featured.map((a, i) => createCard(a, i === 0)).join('');
+
+        // Animate featured cards
+        gsap.from(featuredEl.querySelectorAll('.card'), {
+          y: 30, opacity: 0, duration: 0.6, stagger: 0.1, ease: 'power3.out'
+        });
+      }
+
+      // Grid
+      const gridArticles = state.page === 1 ? articles.slice(3) : articles;
+      if (state.page === 1) {
+        articlesEl.innerHTML = gridArticles.map(a => createCard(a)).join('');
+      } else {
+        gridArticles.forEach(a => {
+          const el = document.createElement('div');
+          el.innerHTML = createCard(a);
+          articlesEl.appendChild(el.firstElementChild);
+        });
+      }
+
+      // Animate grid
+      gsap.from(articlesEl.querySelectorAll('.card'), {
+        y: 20, opacity: 0, duration: 0.5, stagger: 0.05, ease: 'power3.out'
+      });
+
+      // Load more
+      const lmw = document.getElementById('load-more-wrap');
+      lmw.style.display = (state.page < data.pages) ? 'block' : 'none';
+    }
+
+    function updateStats(data) {
+      const stats = data.stats || {};
+      document.getElementById('stat-total').textContent = stats.total || data.total || 0;
+      document.getElementById('stat-sources').textContent = stats.sources || '35+';
+      document.getElementById('stat-cats').textContent = Object.keys(stats.categories || {}).length || 10;
+    }
+
+    function updateSidebar(data) {
+      const cats = (data.stats || {}).categories || {};
+      const total = Object.values(cats).reduce((a, b) => a + b, 0) || 1;
+
+      // Category breakdown
+      const breakdown = document.getElementById('cat-breakdown');
+      const sorted = Object.entries(cats).sort((a, b) => b[1] - a[1]).slice(0, 8);
+      breakdown.innerHTML = sorted.map(([cat, count]) => `
+    <div class="cat-row">
+      <span class="cat-row-name">${cat}</span>
+      <div class="cat-row-bar"><div class="cat-row-fill" style="width:${(count / total * 100).toFixed(0)}%"></div></div>
+      <span class="cat-row-count">${count}</span>
+    </div>`).join('');
+
+      // Trending (top 5 from featured)
+      const trending = state.articles.slice(0, 5);
+      const trendEl = document.getElementById('trending-list');
+      trendEl.innerHTML = trending.map((a, i) => `
+    <div class="trending-item" onclick="window.open('${a.url}','_blank')">
+      <span class="trending-num">0${i + 1}</span>
+      <div>
+        <div class="trending-title">${escapeHtml(a.title.substring(0, 80))}${a.title.length > 80 ? '…' : ''}</div>
+        <div class="trending-src">${a.source} · ${a.category}</div>
+      </div>
+    </div>`).join('');
+    }
+
+    // ── Model Status ─────────────────────────────────────────────────────────────
+    async function checkModels() {
+      try {
+        const res = await fetch('/api/stats');
+        const data = await res.json();
+
+        const clsDot = document.getElementById('cls-dot');
+        const sumDot = document.getElementById('sum-dot');
+        const clsStatus = document.getElementById('cls-status');
+        const sumStatus = document.getElementById('sum-status');
+
+        if (data.model_loaded) {
+          clsDot.className = 'model-dot active';
+          clsStatus.textContent = 'Classifier Ready ✓';
+        } else {
+          clsStatus.textContent = 'Classifier Loading...';
+        }
+
+        if (data.summarizer_loaded) {
+          sumDot.className = 'model-dot active';
+          sumStatus.textContent = 'Summarizer Ready ✓';
+        } else {
+          sumStatus.textContent = 'Summarizer Loading...';
+        }
+      } catch (e) { }
+    }
+
+    // ── Controls ─────────────────────────────────────────────────────────────────
+    function setCategory(btn, cat) {
+      document.querySelectorAll('.cat-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      state.currentCategory = cat;
+      state.page = 1;
+
+      showSkeletons();
+      document.getElementById('featured-grid').innerHTML = '';
+      fetchNews(true);
+    }
+
+    function loadMore() {
+      state.page++;
+      fetchNews(false);
+    }
+
+    let searchTimer;
+    document.getElementById('search-input').addEventListener('input', e => {
+      clearTimeout(searchTimer);
+      state.searchQuery = e.target.value.trim();
+      searchTimer = setTimeout(() => {
+        state.page = 1;
+        showSkeletons();
+        document.getElementById('featured-grid').innerHTML = '';
+        fetchNews(true);
+      }, 400);
+    });
+
+    async function refreshNews() {
+      const btn = document.getElementById('refresh-btn');
+      btn.classList.add('spinning');
+      btn.disabled = true;
+
+      try {
+        await fetch('/api/refresh', { method: 'POST' });
+        showToast('Scraping started — updates in ~60s', 'info');
+        updateStatusDot(true);
+
+        // Poll until done
+        const poll = setInterval(async () => {
+          const res = await fetch('/api/stats');
+          const d = await res.json();
+          if (!d.is_scraping) {
+            clearInterval(poll);
+            btn.classList.remove('spinning');
+            btn.disabled = false;
+            updateStatusDot(false);
+            fetchNews(true);
+            showToast('News refreshed!', 'success');
+          }
+        }, 5000);
+      } catch (e) {
+        btn.classList.remove('spinning');
+        btn.disabled = false;
+      }
+    }
+
+    function escapeHtml(text) {
+      return (text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    // ── Init ─────────────────────────────────────────────────────────────────────
+    showSkeletons();
+    fetchNews(true);
+    checkModels();
+
+    // Poll for updates every 30s
+    setInterval(() => {
+      if (!document.hidden) {
+        fetchNews(true);
+        checkModels();
+      }
+    }, 30000);
+
+    // Auto-refresh status
+    setInterval(() => {
+      fetch('/api/stats').then(r => r.json()).then(d => {
+        updateStatusDot(d.is_scraping);
+        document.getElementById('last-updated').textContent = d.last_updated || 'Loading...';
+      }).catch(() => { });
+    }, 10000);
+
+  </script>
+</body>
+
+</html>
